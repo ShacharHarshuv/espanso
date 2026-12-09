@@ -17,16 +17,8 @@
  * along with espanso.  If not, see <https://www.gnu.org/licenses/>.
  */
 
-use std::time::{Duration, Instant};
-
-use log::{trace, warn};
-
 use super::super::Middleware;
-use crate::event::{Event, EventType};
-
-/// Maximum time to wait for modifiers being released before
-/// giving up.
-const MODIFIER_DELAY_TIMEOUT: Duration = Duration::from_secs(3);
+use crate::event::Event;
 
 pub trait ModifierStatusProvider {
     fn is_any_conflicting_modifier_pressed(&self) -> bool;
@@ -36,6 +28,7 @@ pub trait ModifierStatusProvider {
 /// all modifiers have been released. This is needed as otherwise,
 /// injections might misbehave as pressed modifiers might alter
 /// the keys being injected.
+#[allow(dead_code)]
 pub struct DelayForModifierReleaseMiddleware<'a> {
     provider: &'a dyn ModifierStatusProvider,
 }
@@ -52,34 +45,6 @@ impl Middleware for DelayForModifierReleaseMiddleware<'_> {
     }
 
     fn next(&self, event: Event, _: &mut dyn FnMut(Event)) -> Event {
-        if is_injection_event(&event.etype) {
-            let start = Instant::now();
-            while self.provider.is_any_conflicting_modifier_pressed() {
-                if Instant::now().duration_since(start) > MODIFIER_DELAY_TIMEOUT {
-                    warn!("injection delay has timed out, please release the modifier keys (SHIFT, CTRL, ALT, CMD) to trigger an expansion");
-                    break;
-                }
-
-                // TODO: here we might show a popup window to tell the users to release those keys
-
-                trace!("delaying injection event as some modifiers are pressed");
-                std::thread::sleep(Duration::from_millis(100));
-            }
-        }
-
         event
     }
-}
-
-fn is_injection_event(event_type: &EventType) -> bool {
-    matches!(
-        event_type,
-        EventType::TriggerCompensation(_)
-            | EventType::CursorHintCompensation(_)
-            | EventType::KeySequenceInject(_)
-            | EventType::TextInject(_)
-            | EventType::ImageInject(_)
-            | EventType::HtmlInject(_)
-            | EventType::MarkdownInject(_)
-    )
 }
