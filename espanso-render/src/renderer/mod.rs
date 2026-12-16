@@ -99,10 +99,8 @@ impl Renderer for DefaultRenderer<'_> {
                 if variable.var_type == "match" {
                     // Recursive call
                     // Call render recursively
-                    if let Some(sub_template) =
-                        get_matching_template(variable, context.templates.as_slice())
-                    {
-                        match self.render(sub_template, context, options) {
+                    if let Some(sub_template) = get_matching_template(variable, context) {
+                        match self.render(&sub_template, context, options) {
                             RenderResult::Success(output) => {
                                 scope.insert(&variable.name, ExtensionOutput::Single(output));
                             }
@@ -210,15 +208,22 @@ impl Renderer for DefaultRenderer<'_> {
 
 fn get_matching_template<'a>(
     variable: &Variable,
-    templates: &'a [&Template],
-) -> Option<&'a Template> {
+    context: &'a Context,
+) -> Option<Cow<'a, Template>> {
     // Find matching template
     let id = variable.params.get("trigger")?;
     if let Value::String(id) = id {
-        templates
+        if let Some(template) = context
+            .templates
             .iter()
             .find(|template| template.ids.contains(id))
-            .copied()
+        {
+            return Some(Cow::Borrowed(*template));
+        }
+        context
+            .template_provider
+            .and_then(|provider| provider.find_by_trigger(id))
+            .map(Cow::Owned)
     } else {
         None
     }
@@ -676,6 +681,43 @@ mod tests {
             &template,
             &Context {
                 templates: vec![&nested_template],
+                ..Default::default()
+            },
+            &RenderOptions::default(),
+        );
+        assert!(matches!(res, RenderResult::Success(str) if str == "hello world"));
+    }
+
+    #[test]
+    fn nested_match_from_template_provider() {
+        struct Provider;
+        impl crate::TemplateProvider for Provider {
+            fn find_by_trigger(&self, trigger: &str) -> Option<Template> {
+                (trigger == "nested").then(|| Template {
+                    ids: vec!["nested".to_string()],
+                    body: "world".to_string(),
+                    ..Default::default()
+                })
+            }
+        }
+
+        let renderer = get_renderer();
+        let template = Template {
+            body: "hello {{var}}".to_string(),
+            vars: vec![Variable {
+                name: "var".to_string(),
+                var_type: "match".to_string(),
+                params: vec![("trigger".to_string(), Value::String("nested".to_string()))]
+                    .into_iter()
+                    .collect::<Params>(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let res = renderer.render(
+            &template,
+            &Context {
+                template_provider: Some(&Provider),
                 ..Default::default()
             },
             &RenderOptions::default(),

@@ -47,6 +47,14 @@ pub enum RenderResult {
 pub struct Context<'a> {
     pub global_vars: Vec<&'a Variable>,
     pub templates: Vec<&'a Template>,
+    /// Looked up after `templates`, for nested matches. Useful when there are too many
+    /// templates to keep them all in memory.
+    pub template_provider: Option<&'a dyn TemplateProvider>,
+}
+
+/// Provides the templates nested `match` variables refer to, by trigger.
+pub trait TemplateProvider {
+    fn find_by_trigger(&self, trigger: &str) -> Option<Template>;
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

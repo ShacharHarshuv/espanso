@@ -25,12 +25,13 @@ use espanso_config::{
     config::Config,
     matches::{store::MatchSet, Match, MatchCause, MatchEffect, UpperCasingStyle},
 };
-use espanso_render::{CasingStyle, Context, RenderOptions, Template, Value, Variable};
+use espanso_render::{
+    CasingStyle, Context, RenderOptions, Template, TemplateProvider, Value, Variable,
+};
 
 use espanso_engine::process::{Renderer, RendererError};
 
 pub trait MatchProvider<'a> {
-    fn matches(&self) -> Vec<&'a Match>;
     fn get(&self, id: i32) -> Option<&'a Match>;
 }
 
@@ -46,10 +47,11 @@ pub struct RendererAdapter<'a> {
     match_provider: &'a dyn MatchProvider<'a>,
     config_provider: &'a dyn ConfigProvider<'a>,
 
-    template_map: HashMap<i32, Option<Template>>,
     global_vars_map: HashMap<i32, Variable>,
 
     context_cache: RefCell<HashMap<i32, Context<'a>>>,
+    // The matches of each config, to find the templates of nested matches
+    match_sets: RefCell<HashMap<i32, Vec<&'a Match>>>,
 }
 
 impl<'a> RendererAdapter<'a> {
@@ -58,27 +60,42 @@ impl<'a> RendererAdapter<'a> {
         config_provider: &'a dyn ConfigProvider<'a>,
         renderer: &'a dyn espanso_render::Renderer,
     ) -> Self {
-        let template_map = generate_template_map(match_provider);
         let global_vars_map = generate_global_vars_map(config_provider);
 
         Self {
             renderer,
             config_provider,
             match_provider,
-            template_map,
             global_vars_map,
             context_cache: RefCell::new(HashMap::new()),
+            match_sets: RefCell::new(HashMap::new()),
         }
     }
 }
 
-fn generate_template_map(match_provider: &dyn MatchProvider) -> HashMap<i32, Option<Template>> {
-    let mut template_map = HashMap::new();
-    for m in match_provider.matches() {
-        let entry = convert_to_template(m);
-        template_map.insert(m.id, entry);
+impl<'a> RendererAdapter<'a> {
+    fn context_for<'c>(
+        &'a self,
+        context_cache: &'c mut HashMap<i32, Context<'a>>,
+        config: &dyn Config,
+    ) -> &'c Context<'a> {
+        context_cache.entry(config.id()).or_insert_with(|| {
+            let config_provider: &'a dyn ConfigProvider<'a> = self.config_provider;
+            let (_, match_set) = config_provider.active();
+            let context = generate_context(&match_set, &self.global_vars_map, self);
+            self.match_sets
+                .borrow_mut()
+                .insert(config.id(), match_set.matches);
+            context
+        })
     }
-    template_map
+
+    /// Prepares the render context of the active config, which takes a while with many
+    /// matches, so that the first expansion is not slower than the others.
+    pub fn warm_up(&'a self) {
+        let config = self.config_provider.active_config();
+        self.context_for(&mut self.context_cache.borrow_mut(), &*config);
+    }
 }
 
 fn generate_global_vars_map(config_provider: &dyn ConfigProvider) -> HashMap<i32, Variable> {
@@ -96,19 +113,11 @@ fn generate_global_vars_map(config_provider: &dyn ConfigProvider) -> HashMap<i32
 }
 
 fn generate_context<'a>(
-    match_set: &MatchSet,
-    template_map: &'a HashMap<i32, Option<Template>>,
+    match_set: &MatchSet<'a>,
     global_vars_map: &'a HashMap<i32, Variable>,
+    template_provider: &'a dyn TemplateProvider,
 ) -> Context<'a> {
-    let mut templates = Vec::new();
     let mut global_vars = Vec::new();
-
-    for m in &match_set.matches {
-        if let Some(Some(template)) = template_map.get(&m.id) {
-            templates.push(template);
-        }
-    }
-
     for var in &match_set.global_vars {
         if let Some(var) = global_vars_map.get(&var.id) {
             global_vars.push(var);
@@ -117,7 +126,26 @@ fn generate_context<'a>(
 
     Context {
         global_vars,
-        templates,
+        templates: Vec::new(),
+        template_provider: Some(template_provider),
+    }
+}
+
+/// Templates are made from the matches when needed, instead of keeping a template for
+/// each match in memory.
+impl TemplateProvider for RendererAdapter<'_> {
+    fn find_by_trigger(&self, trigger: &str) -> Option<Template> {
+        let config = self.config_provider.active_config();
+        let match_sets = self.match_sets.borrow();
+        let matches = match_sets.get(&config.id())?;
+
+        // The first text match with that trigger, as with a list of templates
+        matches.iter().find_map(|m| match &m.cause {
+            MatchCause::Trigger(cause) if cause.triggers.iter().any(|t| t == trigger) => {
+                convert_to_template(m)
+            }
+            _ => None,
+        })
     }
 }
 
@@ -192,16 +220,17 @@ impl<'a> Renderer<'a> for RendererAdapter<'a> {
         trigger: Option<&str>,
         trigger_vars: HashMap<String, String>,
     ) -> anyhow::Result<String> {
-        if let Some(Some(template)) = self.template_map.get(&match_id) {
+        let template = self
+            .match_provider
+            .get(match_id)
+            .and_then(convert_to_template);
+        if let Some(template) = template.as_ref() {
             let config = self.config_provider.active_config();
 
             // Collecting the match set is linear in the number of matches, so only do it
             // the first time a config is seen.
             let mut context_cache = self.context_cache.borrow_mut();
-            let context = context_cache.entry(config.id()).or_insert_with(|| {
-                let (_, match_set) = self.config_provider.active();
-                generate_context(&match_set, &self.template_map, &self.global_vars_map)
-            });
+            let context = self.context_for(&mut context_cache, &*config);
 
             let raw_match = self.match_provider.get(match_id);
             let propagate_case = raw_match.is_some_and(is_propagate_case);
