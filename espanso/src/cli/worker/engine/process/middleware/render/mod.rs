@@ -37,6 +37,8 @@ pub trait MatchProvider<'a> {
 pub trait ConfigProvider<'a> {
     fn configs(&'_ self) -> Vec<(Arc<dyn Config>, MatchSet<'_>)>;
     fn active(&'_ self) -> (Arc<dyn Config>, MatchSet<'_>);
+    /// The active config alone: much cheaper than `active`, which also collects the match set.
+    fn active_config(&self) -> Arc<dyn Config>;
 }
 
 pub struct RendererAdapter<'a> {
@@ -191,10 +193,13 @@ impl<'a> Renderer<'a> for RendererAdapter<'a> {
         trigger_vars: HashMap<String, String>,
     ) -> anyhow::Result<String> {
         if let Some(Some(template)) = self.template_map.get(&match_id) {
-            let (config, match_set) = self.config_provider.active();
+            let config = self.config_provider.active_config();
 
+            // Collecting the match set is linear in the number of matches, so only do it
+            // the first time a config is seen.
             let mut context_cache = self.context_cache.borrow_mut();
             let context = context_cache.entry(config.id()).or_insert_with(|| {
+                let (_, match_set) = self.config_provider.active();
                 generate_context(&match_set, &self.template_map, &self.global_vars_map)
             });
 

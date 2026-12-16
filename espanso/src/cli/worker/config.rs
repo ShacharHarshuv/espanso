@@ -17,7 +17,7 @@
  * along with espanso.  If not, see <https://www.gnu.org/licenses/>.
  */
 
-use std::{collections::HashSet, sync::Arc};
+use std::{cell::RefCell, collections::HashMap, rc::Rc, sync::Arc};
 
 use espanso_config::{
     config::{AppProperties, Config, ConfigStore},
@@ -34,6 +34,10 @@ pub struct ConfigManager<'a> {
     config_store: &'a dyn ConfigStore,
     match_store: &'a dyn MatchStore,
     app_info_provider: &'a dyn AppInfoProvider,
+
+    // For each config id, the position of each of its active matches in the config's match set.
+    // Computing it means walking the whole match set, so it is done once per config.
+    active_match_positions: RefCell<HashMap<i32, Rc<HashMap<i32, usize>>>>,
 }
 
 impl<'a> ConfigManager<'a> {
@@ -46,6 +50,7 @@ impl<'a> ConfigManager<'a> {
             config_store,
             match_store,
             app_info_provider,
+            active_match_positions: RefCell::new(HashMap::new()),
         }
     }
 
@@ -74,17 +79,38 @@ fn to_app_properties(info: &'_ AppInfo) -> AppProperties<'_> {
     }
 }
 
+impl ConfigManager<'_> {
+    fn active_match_positions(&self) -> Rc<HashMap<i32, usize>> {
+        let config = self.active();
+        let mut cache = self.active_match_positions.borrow_mut();
+        cache
+            .entry(config.id())
+            .or_insert_with(|| {
+                let match_set = self.match_store.query(config.match_paths());
+                Rc::new(
+                    match_set
+                        .matches
+                        .iter()
+                        .enumerate()
+                        .map(|(position, m)| (m.id, position))
+                        .collect(),
+                )
+            })
+            .clone()
+    }
+}
+
 impl espanso_engine::process::MatchFilter for ConfigManager<'_> {
     fn filter_active(&self, matches_ids: &[i32]) -> Vec<i32> {
-        let ids_set: HashSet<i32> = matches_ids.iter().copied().collect::<HashSet<_>>();
-        let (_, match_set) = self.active_context();
+        let positions = self.active_match_positions();
 
-        let active_user_defined_matches: Vec<i32> = match_set
-            .matches
+        // Keep the order of the match set, as the selection dialog shows them in this order
+        let mut active_user_defined_matches: Vec<(usize, i32)> = matches_ids
             .iter()
-            .filter(|m| ids_set.contains(&m.id))
-            .map(|m| m.id)
+            .filter_map(|id| positions.get(id).map(|position| (*position, *id)))
             .collect();
+        active_user_defined_matches.sort_unstable();
+        active_user_defined_matches.dedup();
 
         let builtin_matches: Vec<i32> = matches_ids
             .iter()
@@ -92,7 +118,10 @@ impl espanso_engine::process::MatchFilter for ConfigManager<'_> {
             .copied()
             .collect();
 
-        let mut output = active_user_defined_matches;
+        let mut output: Vec<i32> = active_user_defined_matches
+            .into_iter()
+            .map(|(_, id)| id)
+            .collect();
         output.extend(builtin_matches);
         output
     }
@@ -112,6 +141,10 @@ impl<'a> super::engine::process::middleware::render::ConfigProvider<'a> for Conf
 
     fn active(&'_ self) -> (Arc<dyn Config>, MatchSet<'_>) {
         self.active_context()
+    }
+
+    fn active_config(&self) -> Arc<dyn Config> {
+        self.active()
     }
 }
 
