@@ -36,6 +36,8 @@ pub struct Match {
     // Metadata
     pub label: Option<String>,
     pub search_terms: Vec<String>,
+    /// Whether the match is listed in the search bar
+    pub searchable: bool,
 }
 
 impl Default for Match {
@@ -46,6 +48,7 @@ impl Default for Match {
             label: None,
             id: 0,
             search_terms: vec![],
+            searchable: true,
         }
     }
 }

@@ -33,20 +33,16 @@ pub struct MatchCache<'a> {
 
 impl<'a> MatchCache<'a> {
     pub fn load(config_store: &'a dyn ConfigStore, match_store: &'a dyn MatchStore) -> Self {
-        let mut cache = HashMap::new();
-
         let paths = config_store.get_all_match_paths();
         let global_set = match_store.query(&paths.into_iter().collect::<Vec<_>>());
+
+        let mut cache = HashMap::with_capacity(global_set.matches.len());
 
         for m in global_set.matches {
             cache.insert(m.id, m);
         }
 
         Self { cache }
-    }
-
-    fn ids(&self) -> Vec<i32> {
-        self.cache.keys().copied().collect()
     }
 }
 
@@ -163,7 +159,13 @@ impl<'a> super::engine::process::middleware::multiplex::MatchProvider<'a>
 impl espanso_engine::process::MatchProvider for CombinedMatchCache<'_> {
     fn get_all_matches_ids(&self) -> Vec<i32> {
         let mut ids: Vec<i32> = self.builtin_match_cache.keys().copied().collect();
-        ids.extend(self.user_match_cache.ids());
+        ids.extend(
+            self.user_match_cache
+                .cache
+                .values()
+                .filter(|m| m.searchable)
+                .map(|m| m.id),
+        );
         ids
     }
 }

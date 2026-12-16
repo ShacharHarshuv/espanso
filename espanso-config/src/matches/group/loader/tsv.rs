@@ -31,7 +31,8 @@
 //! Each line is a trigger and its replacement, separated by a tab (`<TAB>` above). In the replacement, `\n`,
 //! `\t` and `\\` stand for a newline, a tab and a backslash. Lines starting with `#!` set
 //! options for the whole file (`word`, `left_word`, `right_word`, `propagate_case`,
-//! `uppercase_style`), lines starting with `#` are comments.
+//! `uppercase_style`, and `search`: whether the matches are listed in the search bar), lines
+//! starting with `#` are comments.
 //!
 //! Parsing it is two orders of magnitude faster than parsing the same matches as YAML.
 
@@ -75,7 +76,10 @@ impl Importer for TSVImporter {
 
 fn parse(content: &str) -> Result<(MatchGroup, Vec<ErrorRecord>)> {
     let content = content.trim_start_matches('\u{FEFF}');
-    let mut cause = TriggerCause::default();
+    let mut options = Options {
+        cause: TriggerCause::default(),
+        searchable: true,
+    };
     let mut errors = Vec::new();
     let mut matches = Vec::with_capacity(content.len() / 16);
 
@@ -92,7 +96,7 @@ fn parse(content: &str) -> Result<(MatchGroup, Vec<ErrorRecord>)> {
                 )));
                 continue;
             }
-            if let Err(err) = apply_option(&mut cause, option) {
+            if let Err(err) = apply_option(&mut options, option) {
                 errors.push(ErrorRecord::error(
                     err.context(format!("line {line_number}: invalid option")),
                 ));
@@ -122,7 +126,7 @@ fn parse(content: &str) -> Result<(MatchGroup, Vec<ErrorRecord>)> {
             id: next_id(),
             cause: MatchCause::Trigger(TriggerCause {
                 triggers: vec![trigger.to_string()],
-                ..cause.clone()
+                ..options.cause.clone()
             }),
             effect: MatchEffect::Text(TextEffect {
                 replace: unescape(replace),
@@ -132,6 +136,7 @@ fn parse(content: &str) -> Result<(MatchGroup, Vec<ErrorRecord>)> {
             }),
             label: None,
             search_terms: Vec::new(),
+            searchable: options.searchable,
         });
     }
 
@@ -146,7 +151,13 @@ fn parse(content: &str) -> Result<(MatchGroup, Vec<ErrorRecord>)> {
     ))
 }
 
-fn apply_option(cause: &mut TriggerCause, option: &str) -> Result<()> {
+struct Options {
+    cause: TriggerCause,
+    searchable: bool,
+}
+
+fn apply_option(options: &mut Options, option: &str) -> Result<()> {
+    let cause = &mut options.cause;
     let Some((key, value)) = option.split_once(':') else {
         bail!("expected 'key: value', got {:?}", option.trim());
     };
@@ -168,6 +179,7 @@ fn apply_option(cause: &mut TriggerCause, option: &str) -> Result<()> {
         "left_word" => cause.left_word = flag()?,
         "right_word" => cause.right_word = flag()?,
         "propagate_case" => cause.propagate_case = flag()?,
+        "search" => options.searchable = flag()?,
         "uppercase_style" => {
             cause.uppercase_style = match value.to_lowercase().as_str() {
                 "uppercase" => UpperCasingStyle::Uppercase,
@@ -244,6 +256,14 @@ mod tests {
         let (group, _) = parse("a\tb\n").unwrap();
         let cause = trigger_cause(&group.matches[0]);
         assert!(!cause.left_word && !cause.right_word && !cause.propagate_case);
+        assert!(group.matches[0].searchable);
+    }
+
+    #[test]
+    fn search_option() {
+        let (group, errors) = parse("#! search: false\na\tb\n").unwrap();
+        assert!(errors.is_empty());
+        assert!(!group.matches[0].searchable);
     }
 
     #[test]
