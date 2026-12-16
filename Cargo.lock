@@ -1099,6 +1099,7 @@ dependencies = [
 name = "espanso-match"
 version = "0.1.0"
 dependencies = [
+ "hashbrown 0.15.4",
  "log",
  "regex",
  "unicase",

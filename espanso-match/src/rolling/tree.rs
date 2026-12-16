@@ -52,10 +52,13 @@ impl<Id> MatcherTreeNode<Id>
 where
     Id: Clone,
 {
-    pub fn from_matches(matches: &[RollingMatch<Id>]) -> Self {
+    pub fn from_matches<'m>(matches: impl IntoIterator<Item = &'m RollingMatch<Id>>) -> Self
+    where
+        Id: 'm,
+    {
         let mut root = Self::default();
         for m in matches {
-            insert_items_recursively(m.id.clone(), &mut root, &m.items);
+            insert_items_recursively(m.id.clone(), &mut root, &m.expanded_items());
         }
         root
     }
@@ -89,6 +92,7 @@ fn insert_items_recursively<Id>(id: Id, node: &mut MatcherTreeNode<Id>, items: &
                         .push((key.clone(), MatcherTreeRef::Matches(vec![id])));
                 }
             }
+            RollingItem::Text { .. } => unreachable!("text items are expanded before insertion"),
             RollingItem::Char(c) => {
                 if let Some(entry) = node.chars.iter_mut().find(|(char, _)| char == c) {
                     if let MatcherTreeRef::Matches(matches) = &mut entry.1 {
@@ -144,6 +148,7 @@ fn insert_items_recursively<Id>(id: Id, node: &mut MatcherTreeNode<Id>, items: &
                         .push((key.clone(), MatcherTreeRef::Node(next_node)));
                 }
             }
+            RollingItem::Text { .. } => unreachable!("text items are expanded before insertion"),
             RollingItem::Char(c) => {
                 if let Some(entry) = node.chars.iter_mut().find(|(char, _)| char == c) {
                     if let MatcherTreeRef::Node(next_node) = &mut entry.1 {

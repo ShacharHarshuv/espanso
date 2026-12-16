@@ -17,11 +17,14 @@
  * along with espanso.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+use std::borrow::Cow;
+
 use crate::event::Key;
 
 pub mod matcher;
 mod tree;
 mod util;
+mod word;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RollingItem {
@@ -29,6 +32,12 @@ pub enum RollingItem {
     Key(Key),
     Char(String),
     CharInsensitive(String),
+    /// A run of characters, equivalent to one `Char` (or `CharInsensitive`) item per character.
+    /// It avoids allocating a string per character when there are many matches.
+    Text {
+        text: String,
+        case_insensitive: bool,
+    },
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -49,12 +58,11 @@ impl<Id> RollingMatch<Id> {
             items.push(RollingItem::WordSeparator);
         }
 
-        for c in string.chars() {
-            if opt.case_insensitive {
-                items.push(RollingItem::CharInsensitive(c.to_string()));
-            } else {
-                items.push(RollingItem::Char(c.to_string()));
-            }
+        if !string.is_empty() {
+            items.push(RollingItem::Text {
+                text: string.to_string(),
+                case_insensitive: opt.case_insensitive,
+            });
         }
 
         if opt.right_word {
@@ -70,6 +78,37 @@ impl<Id> RollingMatch<Id> {
             items: items.to_vec(),
         }
     }
+
+    /// The items, with every `Text` item replaced by its single characters.
+    pub(crate) fn expanded_items(&self) -> Cow<'_, [RollingItem]> {
+        if !self
+            .items
+            .iter()
+            .any(|item| matches!(item, RollingItem::Text { .. }))
+        {
+            return Cow::Borrowed(&self.items);
+        }
+
+        let mut items = Vec::new();
+        for item in &self.items {
+            if let RollingItem::Text {
+                text,
+                case_insensitive,
+            } = item
+            {
+                for c in text.chars() {
+                    if *case_insensitive {
+                        items.push(RollingItem::CharInsensitive(c.to_string()));
+                    } else {
+                        items.push(RollingItem::Char(c.to_string()));
+                    }
+                }
+            } else {
+                items.push(item.clone());
+            }
+        }
+        Cow::Owned(items)
+    }
 }
 
 #[derive(Default)]
@@ -83,18 +122,41 @@ pub struct StringMatchOptions {
 mod tests {
     use super::*;
 
+    fn text_item(text: &str, case_insensitive: bool) -> RollingItem {
+        RollingItem::Text {
+            text: text.to_string(),
+            case_insensitive,
+        }
+    }
+
+    #[test]
+    fn test_expanded_items_splits_text() {
+        let m = RollingMatch::from_string(
+            1,
+            "hi",
+            &StringMatchOptions {
+                case_insensitive: true,
+                right_word: true,
+                ..Default::default()
+            },
+        );
+        assert_eq!(
+            m.expanded_items().as_ref(),
+            &[
+                RollingItem::CharInsensitive("h".to_string()),
+                RollingItem::CharInsensitive("i".to_string()),
+                RollingItem::WordSeparator,
+            ]
+        );
+    }
+
     #[test]
     fn test_match_from_string_base_case() {
         assert_eq!(
             RollingMatch::from_string(1, "test", &StringMatchOptions::default()),
             RollingMatch {
                 id: 1,
-                items: vec![
-                    RollingItem::Char("t".to_string()),
-                    RollingItem::Char("e".to_string()),
-                    RollingItem::Char("s".to_string()),
-                    RollingItem::Char("t".to_string()),
-                ]
+                items: vec![text_item("test", false)]
             }
         );
     }
@@ -112,13 +174,7 @@ mod tests {
             ),
             RollingMatch {
                 id: 1,
-                items: vec![
-                    RollingItem::WordSeparator,
-                    RollingItem::Char("t".to_string()),
-                    RollingItem::Char("e".to_string()),
-                    RollingItem::Char("s".to_string()),
-                    RollingItem::Char("t".to_string()),
-                ]
+                items: vec![RollingItem::WordSeparator, text_item("test", false)]
             }
         );
     }
@@ -136,13 +192,7 @@ mod tests {
             ),
             RollingMatch {
                 id: 1,
-                items: vec![
-                    RollingItem::Char("t".to_string()),
-                    RollingItem::Char("e".to_string()),
-                    RollingItem::Char("s".to_string()),
-                    RollingItem::Char("t".to_string()),
-                    RollingItem::WordSeparator,
-                ]
+                items: vec![text_item("test", false), RollingItem::WordSeparator]
             }
         );
     }
@@ -160,12 +210,7 @@ mod tests {
             ),
             RollingMatch {
                 id: 1,
-                items: vec![
-                    RollingItem::CharInsensitive("t".to_string()),
-                    RollingItem::CharInsensitive("e".to_string()),
-                    RollingItem::CharInsensitive("s".to_string()),
-                    RollingItem::CharInsensitive("t".to_string()),
-                ]
+                items: vec![text_item("test", true)]
             }
         );
     }

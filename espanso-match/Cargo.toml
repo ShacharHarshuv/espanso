@@ -8,6 +8,7 @@ edition = "2021"
 log.workspace = true
 regex.workspace = true
 unicase = "2.6.0"
+hashbrown = { version = "0.15", default-features = false, features = ["inline-more"] }
 
 [lints]
 workspace = true
