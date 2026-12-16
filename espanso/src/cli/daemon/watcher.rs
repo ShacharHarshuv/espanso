@@ -79,7 +79,7 @@ fn watcher_main(config_dir: &Path, debounce_tx: Sender<()>) {
                         .to_string_lossy()
                         .to_ascii_lowercase();
 
-                    if ["yml", "yaml"].iter().any(|ext| ext == &extension) {
+                    if ["yml", "yaml", "tsv"].iter().any(|ext| ext == &extension) {
                         // Only load non-hidden yml files
                         !is_file_hidden(&path)
                     } else {

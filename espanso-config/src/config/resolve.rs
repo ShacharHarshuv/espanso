@@ -36,7 +36,11 @@ use std::path::PathBuf;
 use std::{collections::HashSet, path::Path};
 use thiserror::Error;
 
-const STANDARD_INCLUDES: &[&str] = &["../match/**/[!_]*.yml", "../match/**/[!_]*.yaml"];
+const STANDARD_INCLUDES: &[&str] = &[
+    "../match/**/[!_]*.yml",
+    "../match/**/[!_]*.yaml",
+    "../match/**/[!_]*.tsv",
+];
 
 #[derive(Debug, Clone, Default)]
 pub struct ResolvedConfig {
@@ -543,7 +547,8 @@ mod tests {
             ResolvedConfig::aggregate_includes(&ParsedConfig::default()),
             [
                 "../match/**/[!_]*.yml".to_string(),
-                "../match/**/[!_]*.yaml".to_string()
+                "../match/**/[!_]*.yaml".to_string(),
+                "../match/**/[!_]*.tsv".to_string(),
             ]
             .iter()
             .cloned()
@@ -572,6 +577,7 @@ mod tests {
             [
                 "../match/**/[!_]*.yml".to_string(),
                 "../match/**/[!_]*.yaml".to_string(),
+                "../match/**/[!_]*.tsv".to_string(),
                 "custom/*.yml".to_string()
             ]
             .iter()
@@ -590,6 +596,7 @@ mod tests {
             [
                 "../match/**/[!_]*.yml".to_string(),
                 "../match/**/[!_]*.yaml".to_string(),
+                "../match/**/[!_]*.tsv".to_string(),
                 "custom/*.yml".to_string()
             ]
             .iter()
@@ -609,6 +616,7 @@ mod tests {
             [
                 "../match/**/[!_]*.yml".to_string(),
                 "../match/**/[!_]*.yaml".to_string(),
+                "../match/**/[!_]*.tsv".to_string(),
                 "custom/*.yml".to_string(),
                 "sub/*.yml".to_string()
             ]
