@@ -25,7 +25,7 @@
 //! it up once a separator is typed. This keeps the cost of each keystroke constant, and the memory
 //! needed for millions of triggers small: all the triggers share a single string arena.
 
-use std::hash::{BuildHasher, RandomState};
+use std::hash::{BuildHasher, Hash, Hasher, RandomState};
 
 use hashbrown::HashTable;
 use unicase::UniCase;
@@ -107,6 +107,20 @@ impl<Id> Default for WordIndex<Id> {
 }
 
 impl<Id: Clone> WordIndex<Id> {
+    /// An index that has room for the given triggers, so that building it
+    /// does not need to grow (and rehash) its tables.
+    pub fn for_triggers(triggers: &[WordTrigger]) -> Self {
+        let insensitive = triggers.iter().filter(|t| t.case_insensitive).count();
+        let mut index = Self::default();
+        index.sensitive.reserve(triggers.len() - insensitive, |_| 0);
+        index.insensitive.reserve(insensitive, |_| 0);
+        index.entries.reserve_exact(triggers.len());
+        index
+            .arena
+            .reserve_exact(triggers.iter().map(|t| t.text.len()).sum());
+        index
+    }
+
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
     }
@@ -162,18 +176,6 @@ impl<Id: Clone> WordIndex<Id> {
         });
     }
 
-    pub fn shrink_to_fit(&mut self) {
-        self.arena.shrink_to_fit();
-        self.entries.shrink_to_fit();
-        let (hasher, arena, entries) = (&self.hasher, &self.arena, &self.entries);
-        self.sensitive.shrink_to_fit(|&index| {
-            hash_text(hasher, entry_text(arena, &entries[index as usize]), false)
-        });
-        self.insensitive.shrink_to_fit(|&index| {
-            hash_text(hasher, entry_text(arena, &entries[index as usize]), true)
-        });
-    }
-
     /// The ids of the matches whose trigger is the given word. As in the matcher tree, an exact
     /// (case-sensitive) trigger takes precedence over case-insensitive ones.
     pub fn find(&self, word: &str) -> Vec<Id> {
@@ -217,11 +219,36 @@ fn entry_text<'a, Id>(arena: &'a str, entry: &Entry<Id>) -> &'a str {
 }
 
 fn hash_text(hasher: &RandomState, text: &str, case_insensitive: bool) -> u64 {
-    if case_insensitive {
-        // Always the unicode variant, so that equal words hash the same way
-        hasher.hash_one(UniCase::unicode(text))
-    } else {
-        hasher.hash_one(text)
+    if !case_insensitive {
+        return hasher.hash_one(text);
+    }
+
+    // Hash the case folded bytes: words that are equal ignoring case have the same ones.
+    // ASCII words, by far the most common, are folded on the stack.
+    const MAX_STACK_LEN: usize = 64;
+    if text.is_ascii() && text.len() <= MAX_STACK_LEN {
+        let mut buf = [0u8; MAX_STACK_LEN];
+        for (folded, byte) in buf.iter_mut().zip(text.bytes()) {
+            *folded = byte.to_ascii_lowercase();
+        }
+        return hasher.hash_one(&buf[..text.len()]);
+    }
+
+    let mut folded = FoldedBytes(Vec::with_capacity(text.len()));
+    UniCase::unicode(text).hash(&mut folded);
+    hasher.hash_one(folded.0.as_slice())
+}
+
+/// Collects the bytes a `UniCase` feeds when hashed, which are the case folded ones.
+struct FoldedBytes(Vec<u8>);
+
+impl Hasher for FoldedBytes {
+    fn write(&mut self, bytes: &[u8]) {
+        self.0.extend_from_slice(bytes);
+    }
+
+    fn finish(&self) -> u64 {
+        unreachable!("only used to collect bytes")
     }
 }
 
@@ -258,6 +285,27 @@ mod tests {
         assert_eq!(index.find("HeLLo"), vec![1]);
         assert_eq!(index.find("STRASSE"), vec![2]);
         assert_eq!(index.find("STRAẞE"), vec![2]);
+    }
+
+    #[test]
+    fn folded_hash_is_the_same_for_ascii_and_unicode_paths() {
+        let hasher = RandomState::new();
+        // "K" is ASCII, the Kelvin sign is not, both fold to "k"
+        assert_eq!(
+            hash_text(&hasher, "Kilo", true),
+            hash_text(&hasher, "\u{212A}ilo", true)
+        );
+        assert_eq!(
+            hash_text(&hasher, "kilo", true),
+            hash_text(&hasher, "KILO", true)
+        );
+        let long = "a".repeat(100);
+        assert_eq!(
+            hash_text(&hasher, &long, true),
+            hash_text(&hasher, &long.to_uppercase(), true)
+        );
+        let index = index(&[(1, "kilo", true)]);
+        assert_eq!(index.find("\u{212A}ILO"), vec![1]);
     }
 
     #[test]

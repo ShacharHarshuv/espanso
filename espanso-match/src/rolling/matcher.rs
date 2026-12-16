@@ -199,19 +199,24 @@ impl<Id: Clone> RollingMatcher<Id> {
     pub fn new(matches: &[RollingMatch<Id>], opt: RollingMatcherOptions) -> Self {
         // Word triggers go in the word index, which scales to millions of them,
         // all the others in the matcher tree.
-        let mut words = WordIndex::default();
+        let mut word_matches = Vec::new();
+        let mut word_triggers = Vec::new();
         let mut tree_matches = Vec::new();
         for m in matches {
             let word_trigger = WordTrigger::from_items(&m.items, |c| {
                 opt.char_word_separators.iter().any(|sep| sep == c)
             });
             if let Some(word_trigger) = word_trigger {
-                words.insert(m.id.clone(), &word_trigger);
+                word_matches.push(m);
+                word_triggers.push(word_trigger);
             } else {
                 tree_matches.push(m);
             }
         }
-        words.shrink_to_fit();
+        let mut words = WordIndex::for_triggers(&word_triggers);
+        for (m, word_trigger) in word_matches.iter().zip(&word_triggers) {
+            words.insert(m.id.clone(), word_trigger);
+        }
 
         let root = MatcherTreeNode::from_matches(tree_matches);
         Self {
