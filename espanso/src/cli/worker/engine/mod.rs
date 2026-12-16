@@ -109,7 +109,9 @@ pub fn initialize_and_spawn(
                 &*match_store,
                 &cached_app_info_provider,
             );
+            let init_start = std::time::Instant::now();
             let match_cache = MatchCache::load(&*config_store, &*match_store);
+            info!("match cache loaded in {:?}", init_start.elapsed());
             let default_config = &*config_manager.default();
 
             let modulo_manager = crate::gui::modulo::manager::ModuloManager::new();
@@ -159,12 +161,14 @@ pub fn initialize_and_spawn(
             }
             let funnel = espanso_engine::funnel::default(&sources);
 
+            let stage_start = std::time::Instant::now();
             let rolling_matcher = RollingMatcherAdapter::new(
                 &match_converter.get_rolling_matches(),
                 RollingMatcherAdapterOptions {
                     char_word_separators: config_manager.default().word_separators(),
                 },
             );
+            info!("rolling matcher built in {:?}", stage_start.elapsed());
             let regex_matcher = RegexMatcherAdapter::new(
                 &match_converter.get_regex_matches(),
                 &RegexMatcherAdapterOptions {
@@ -223,7 +227,9 @@ pub fn initialize_and_spawn(
                 &form_extension,
                 &choice_extension,
             ]);
+            let stage_start = std::time::Instant::now();
             let renderer_adapter = RendererAdapter::new(&match_cache, &config_manager, &renderer);
+            info!("renderer adapter built in {:?}", stage_start.elapsed());
             let path_provider = PathProviderAdapter::new(&paths);
             let config_path_provider = ConfigPathProviderAdapter::new(&paths);
 
@@ -231,6 +237,12 @@ pub fn initialize_and_spawn(
                 process::middleware::disable::extract_disable_options(&*config_manager.default());
 
             let notification_manager = NotificationManager::new(&*ui_remote, default_config);
+
+            let stage_start = std::time::Instant::now();
+            config_manager.warm_up();
+            renderer_adapter.warm_up();
+            info!("caches warmed up in {:?}", stage_start.elapsed());
+            info!("engine initialized in {:?}", init_start.elapsed());
 
             let mut processor = espanso_engine::process::default(
                 &matchers,

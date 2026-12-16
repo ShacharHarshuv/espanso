@@ -80,6 +80,12 @@ fn to_app_properties(info: &'_ AppInfo) -> AppProperties<'_> {
 }
 
 impl ConfigManager<'_> {
+    /// Prepares the caches of the active config, which take a while with many matches,
+    /// so that the first expansion is not slower than the others.
+    pub fn warm_up(&self) {
+        self.active_match_positions();
+    }
+
     fn active_match_positions(&self) -> Rc<HashMap<i32, usize>> {
         let config = self.active();
         let mut cache = self.active_match_positions.borrow_mut();

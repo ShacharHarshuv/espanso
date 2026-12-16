@@ -609,7 +609,9 @@ SubCommand::with_name("install")
             log_system_info();
 
             if handler.requires_config {
+                let load_start = std::time::Instant::now();
                 let config_result = load_config(&paths.config).expect("unable to load config");
+                info!("config loaded in {:?}", load_start.elapsed());
 
                 cli_args.config_store = Some(config_result.config_store);
                 cli_args.match_store = Some(config_result.match_store);
