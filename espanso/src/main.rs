@@ -543,7 +543,7 @@ SubCommand::with_name("install")
             let config = ConfigBuilder::new()
                 .set_time_to_local(true)
                 .set_time_format(format!(
-                    "%H:%M:%S [{}({})]",
+                    "%Y-%m-%d %H:%M:%S [{}({})]",
                     handler.subcommand,
                     std::process::id()
                 ))
@@ -608,16 +608,8 @@ SubCommand::with_name("install")
             info!("using runtime dir: {:?}", paths.runtime.display());
             log_system_info();
 
-            if handler.requires_config {
-                let load_start = std::time::Instant::now();
-                let config_result = load_config(&paths.config).expect("unable to load config");
-                info!("config loaded in {:?}", load_start.elapsed());
-
-                cli_args.config_store = Some(config_result.config_store);
-                cli_args.match_store = Some(config_result.match_store);
-                cli_args.non_fatal_errors = config_result.non_fatal_errors;
-            }
-
+            // This needs to happen before loading the configs, otherwise a failure there
+            // would never reach the log file
             if handler.enable_logs {
                 log_proxy
                     .set_output_file(
@@ -626,6 +618,16 @@ SubCommand::with_name("install")
                         handler.log_mode == LogMode::CleanAndAppend,
                     )
                     .expect("unable to set up log output file");
+            }
+
+            if handler.requires_config {
+                let load_start = std::time::Instant::now();
+                let config_result = load_config(&paths.config).expect("unable to load config");
+                info!("config loaded in {:?}", load_start.elapsed());
+
+                cli_args.config_store = Some(config_result.config_store);
+                cli_args.match_store = Some(config_result.match_store);
+                cli_args.non_fatal_errors = config_result.non_fatal_errors;
             }
 
             cli_args.paths = Some(paths);
