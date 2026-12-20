@@ -99,9 +99,12 @@ pub fn init_and_spawn(
                             // Generate a monotonically increasing id for the current event
                             let source_id = sequencer_clone.next_id();
 
-                            sender
-                                .send((event, source_id))
-                                .expect("unable to send to the source channel");
+                            // The receiver is dropped as soon as the engine terminates, but
+                            // this thread keeps receiving events until the process exits.
+                            // Panicking here would abort the process (the callback is
+                            // invoked from native code), and the daemon would then quit,
+                            // so events that arrive during the shutdown are discarded.
+                            let _ = sender.send((event, source_id));
                         }))
                         .expect("detect eventloop crashed");
                 }

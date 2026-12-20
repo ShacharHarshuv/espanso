@@ -72,6 +72,10 @@ fn watcher_main(config_dir: &Path, debounce_tx: Sender<()>) {
                     _ => None,
                 };
 
+                // Tools like git frequently write to their own hidden directories, for
+                // example a periodic `git fetch` updates `.git/FETCH_HEAD`
+                let path = path.filter(|path| !is_inside_hidden_dir(config_dir, path));
+
                 if let Some(path) = path {
                     let extension = path
                         .extension()
@@ -125,6 +129,15 @@ fn debouncer_main(debounce_rx: crossbeam::channel::Receiver<()>, watcher_notify:
     }
 }
 
+/// Whether any component of the path below the config directory starts with a dot
+fn is_inside_hidden_dir(config_dir: &Path, path: &Path) -> bool {
+    path.strip_prefix(config_dir).is_ok_and(|relative| {
+        relative
+            .components()
+            .any(|component| component.as_os_str().to_string_lossy().starts_with('.'))
+    })
+}
+
 fn is_file_hidden(path: &Path) -> bool {
     let starts_with_dot = path
         .file_name()
@@ -150,4 +163,21 @@ fn has_hidden_attribute(path: &Path) -> bool {
 #[cfg(not(windows))]
 fn has_hidden_attribute(_: &Path) -> bool {
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn detects_paths_inside_hidden_dirs() {
+        let config = Path::new("/home/user/.config/espanso");
+        let is_hidden = |path: &str| is_inside_hidden_dir(config, &config.join(path));
+
+        assert!(is_hidden(".git"));
+        assert!(is_hidden(".git/FETCH_HEAD"));
+        assert!(is_hidden("match/.history/base.yml"));
+        assert!(!is_hidden("match/base.yml"));
+        assert!(!is_hidden("match/generated"));
+    }
 }
